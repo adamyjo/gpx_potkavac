@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPX – kdo kde byl</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; font: 14px/1.4 system-ui, sans-serif; color: #222; }
+  #app { display: grid; grid-template-columns: 320px 1fr; grid-template-rows: 1fr auto; height: 100%; }
+  aside { grid-row: 1 / 3; overflow-y: auto; padding: 14px; border-right: 1px solid #ddd; background: #fafafa; }
+  h1 { font-size: 16px; margin: 0 0 10px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: #777; margin: 18px 0 6px; }
+  #map { grid-column: 2; grid-row: 1; }
+  #drop { border: 2px dashed #bbb; border-radius: 6px; padding: 14px; text-align: center; color: #666; cursor: pointer; }
+  #drop.over { border-color: #4363d8; background: #eef2ff; }
+  .tr { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
+  .tr.off { opacity: .4; }
+  .sw { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .tr .nm { flex: 1; min-width: 0; }
+  .tr .nm b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .tr .nm small { color: #777; }
+  .tr button { border: 0; background: none; color: #999; cursor: pointer; font-size: 16px; }
+  .tr button:hover { color: #c00; }
+  .mt { padding: 7px 8px; border: 1px solid #e3e3e3; border-radius: 5px; margin-bottom: 6px; background: #fff; cursor: pointer; }
+  .mt:hover { border-color: #4363d8; }
+  .mt small { color: #777; display: block; }
+  label { display: block; margin: 6px 0; }
+  input[type=number], input[type=text] { width: 100%; padding: 4px 6px; }
+  #bar { grid-column: 2; grid-row: 2; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid #ddd; background: #fff; }
+  #bar button { padding: 6px 14px; cursor: pointer; }
+  #slider { flex: 1; }
+  #clock { font-variant-numeric: tabular-nums; min-width: 150px; text-align: right; font-weight: 600; }
+  .pin { position: relative; }
+  .pin i { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 3px rgba(0,0,0,.6); }
+  .pin span { position: absolute; left: 10px; top: -10px; white-space: nowrap; background: rgba(255,255,255,.9); padding: 0 4px; border-radius: 3px; font-size: 12px; box-shadow: 0 0 2px rgba(0,0,0,.3); }
+  .leaflet-container { background: #fff; }
+  input[type=range].side { width: 100%; }
+  .empty { color: #999; font-size: 13px; }
+  @media (max-width: 700px) {
+    #app { grid-template-columns: 1fr; grid-template-rows: 45vh 1fr auto; }
+    aside { grid-row: 2; border-right: 0; } #map { grid-column: 1; grid-row: 1; } #bar { grid-column: 1; grid-row: 3; flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <h1>GPX – kdo kde byl</h1>
+    <div id="drop">Přetáhni sem GPX soubory<br>nebo klikni a vyber (i víc najednou)</div>
+    <input id="file" type="file" accept=".gpx" multiple hidden>
+
+    <h2>Trasy</h2>
+    <div id="list"><div class="empty">Zatím nic nahraného.</div></div>
+
+    <h2>Setkání</h2>
+    <label>Vzdálenost pro „potkali jsme se“ (m)
+      <input id="thr" type="number" value="50" min="5" max="500">
+    </label>
+    <div id="meet"><div class="empty">Nahraj aspoň dvě trasy.</div></div>
+
+    <h2>Vzhled</h2>
+    <label>Podklad: barevný ↔ šedý (<span id="vGray">0</span> %)
+      <input class="side" id="gray" type="range" min="0" max="100" value="0">
+    </label>
+    <label>Průhlednost podkladu (<span id="vOp">100</span> %)
+      <input class="side" id="op" type="range" min="10" max="100" value="100">
+    </label>
+    <label>Tloušťka čar (<span id="vW">5</span> px)
+      <input class="side" id="lw" type="range" min="2" max="12" value="5">
+    </label>
+
+    <h2>Podklad mapy</h2>
+    <label>Mapy.com API klíč (volitelné, zdarma na developer.mapy.com)
+      <input id="key" type="text" placeholder="vlož klíč">
+    </label>
+    <div class="empty">Bez klíče je k dispozici OpenStreetMap a OpenTopoMap (přepínač vpravo nahoře v mapě).</div>
+  </aside>
+
+  <div id="map"></div>
+
+  <div id="bar">
+    <button id="play">▶</button>
+    <select id="speed">
+      <option value="1">1×</option>
+      <option value="10">10×</option>
+      <option value="60" selected>60×</option>
+      <option value="300">300×</option>
+      <option value="600">600×</option>
+    </select>
+    <input id="slider" type="range" min="0" max="1" step="1" value="0" disabled>
+    <div id="clock">–</div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+const COLORS = ['#e6194b','#3cb44b','#4363d8','#f58231','#911eb4','#008080','#9a6324','#800000','#808000','#000075','#f032e6','#469990'];
+const $ = id => document.getElementById(id);
+const tracks = [];
+let lineW = 5;
+let meetings = [], t = 0, tMin = 0, tMax = 0, playing = false, lastTs = 0, nextId = 1;
+
+// ---------- mapa ----------
+const map = L.map('map').setView([49.97, 16.97], 10);
+const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+const topo = L.tileLayer('https://tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenTopoMap, © OpenStreetMap' });
+const ctrl = L.control.layers({ 'OpenStreetMap': osm, 'OpenTopoMap': topo }).addTo(map);
+const meetLayer = L.layerGroup().addTo(map);
+let mapy = null;
+
+function setMapy(key) {
+  if (mapy) { ctrl.removeLayer(mapy); map.removeLayer(mapy); mapy = null; }
+  if (!key) return;
+  mapy = L.tileLayer('https://api.mapy.cz/v1/maptiles/outdoor/256/{z}/{x}/{y}?apikey=' + encodeURIComponent(key),
+    { maxZoom: 19, attribution: '© Seznam.cz a.s. a další' });
+  ctrl.addBaseLayer(mapy, 'Mapy.com');
+  mapy.addTo(map);
+}
+try { const k = localStorage.getItem('mapykey'); if (k) { $('key').value = k; setMapy(k); } } catch (e) {}
+$('key').addEventListener('change', e => {
+  const k = e.target.value.trim();
+  try { localStorage.setItem('mapykey', k); } catch (err) {}
+  setMapy(k);
+});
+
+// ---------- pomocné ----------
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmtTime = s => new Date(s * 1000).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const fmtDay = s => new Date(s * 1000).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' });
+const fmtFull = s => fmtDay(s) + ' ' + fmtTime(s);
+
+function dist(a, b) {
+  const dy = (a[0] - b[0]) * 110540;
+  const dx = (a[1] - b[1]) * 111320 * Math.cos((a[0] + b[0]) * Math.PI / 360);
+  return Math.hypot(dx, dy);
+}
+
+function posAt(tr, x) {
+  const P = tr.pts;
+  if (x < tr.t0 || x > tr.t1) return null;
+  let lo = 0, hi = P.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (P[m].t <= x) lo = m; else hi = m; }
+  const a = P[lo], b = P[hi];
+  if (b.t - a.t > 30) return [a.lat, a.lon];   // pauza / díra v záznamu: stojí na místě
+  const f = b.t === a.t ? 0 : (x - a.t) / (b.t - a.t);
+  return [a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f];
+}
+
+// ---------- načtení GPX ----------
+function parseGpx(text, fname) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  const pts = [];
+  for (const p of doc.getElementsByTagName('trkpt')) {
+    const tm = p.getElementsByTagName('time')[0];
+    if (!tm) continue;
+    const ms = Date.parse(tm.textContent.trim());
+    if (isNaN(ms)) continue;
+    pts.push({ t: ms / 1000, lat: +p.getAttribute('lat'), lon: +p.getAttribute('lon') });
+  }
+  if (pts.length < 2) { alert(fname + ': v souboru nejsou body s časem, přeskakuji.'); return null; }
+  pts.sort((a, b) => a.t - b.t);
+  const nameEl = doc.querySelector('trk > name') || doc.querySelector('metadata > name');
+  const id = nextId++;
+  const color = COLORS[(id - 1) % COLORS.length];
+  const name = (nameEl && nameEl.textContent.trim()) || fname.replace(/\.gpx$/i, '');
+  let km = 0;
+  for (let i = 1; i < pts.length; i++) km += dist([pts[i-1].lat, pts[i-1].lon], [pts[i].lat, pts[i].lon]) / 1000;
+  const ll = pts.filter((_, i) => i % 3 === 0 || i === pts.length - 1).map(p => [p.lat, p.lon]);
+  const casing = L.polyline(ll, { color: '#fff', weight: lineW + 3, opacity: .85 }).addTo(map);
+  const line = L.polyline(ll, { color, weight: lineW, opacity: .95 }).addTo(map);
+  const marker = L.marker([pts[0].lat, pts[0].lon], {
+    icon: L.divIcon({ className: 'pin', iconSize: [0, 0],
+      html: `<i style="background:${color}"></i><span>${esc(name)}</span>` }),
+    interactive: false
+  });
+  return { id, name, color, pts, t0: pts[0].t, t1: pts[pts.length - 1].t, km, line, casing, marker, shown: false };
+}
+
+async function addFiles(files) {
+  for (const f of files) {
+    if (!/\.gpx$/i.test(f.name)) continue;
+    const tr = parseGpx(await f.text(), f.name);
+    if (tr) tracks.push(tr);
+  }
+  refresh(true);
+}
+
+function removeTrack(id) {
+  const i = tracks.findIndex(x => x.id === id);
+  if (i < 0) return;
+  map.removeLayer(tracks[i].line); map.removeLayer(tracks[i].casing); map.removeLayer(tracks[i].marker);
+  tracks.splice(i, 1);
+  refresh(false);
+}
+
+// ---------- setkani ----------
+function findMeetings() {
+  const thr = Math.max(5, +$('thr').value || 50);
+  meetings = [];
+  for (let i = 0; i < tracks.length; i++) for (let j = i + 1; j < tracks.length; j++) {
+    const A = tracks[i], B = tracks[j];
+    const s = Math.ceil(Math.max(A.t0, B.t0)), e = Math.floor(Math.min(A.t1, B.t1));
+    let cur = null;
+    for (let x = s; x <= e; x++) {
+      const pa = posAt(A, x), pb = posAt(B, x);
+      if (!pa || !pb) continue;
+      const d = dist(pa, pb);
+      if (d > thr) continue;
+      const mid = [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2];
+      if (cur && x - cur.end <= 20) {
+        cur.end = x;
+        if (d < cur.min) { cur.min = d; cur.tMin = x; cur.pos = mid; }
+      } else {
+        if (cur) meetings.push(cur);
+        cur = { A, B, start: x, end: x, min: d, tMin: x, pos: mid };
+      }
+    }
+    if (cur) meetings.push(cur);
+  }
+  meetings.sort((a, b) => a.start - b.start);
+}
+
+function renderMeetings() {
+  meetLayer.clearLayers();
+  const box = $('meet');
+  if (tracks.length < 2) { box.innerHTML = '<div class="empty">Nahraj aspoň dvě trasy.</div>'; return; }
+  if (!meetings.length) { box.innerHTML = '<div class="empty">Ve stejný čas jste se nikde nepotkali.</div>'; return; }
+  box.innerHTML = '';
+  meetings.forEach(m => {
+    const el = document.createElement('div');
+    el.className = 'mt';
+    el.innerHTML = `<b>${esc(m.A.name)} × ${esc(m.B.name)}</b>
+      <small>${fmtFull(m.start)}${m.end > m.start ? '–' + fmtTime(m.end) : ''} · nejblíž ${Math.round(m.min)} m</small>`;
+    el.onclick = () => { setTime(m.tMin); map.setView(m.pos, Math.max(map.getZoom(), 16)); };
+    box.appendChild(el);
+    L.circleMarker(m.pos, { radius: 11, color: '#d00', weight: 2, fillOpacity: .1 })
+      .bindTooltip(`${m.A.name} × ${m.B.name}<br>${fmtTime(m.tMin)}`)
+      .on('click', () => setTime(m.tMin))
+      .addTo(meetLayer);
+  });
+}
+
+// ---------- UI ----------
+function renderList() {
+  const box = $('list');
+  if (!tracks.length) { box.innerHTML = '<div class="empty">Zatím nic nahraného.</div>'; return; }
+  box.innerHTML = '';
+  tracks.forEach(tr => {
+    const el = document.createElement('div');
+    el.className = 'tr'; el.id = 'tr' + tr.id;
+    el.innerHTML = `<span class="sw" style="background:${tr.color}"></span>
+      <span class="nm"><b>${esc(tr.name)}</b><small>${fmtFull(tr.t0)} – ${fmtTime(tr.t1)} · ${tr.km.toFixed(1)} km</small></span>
+      <button title="Odebrat">×</button>`;
+    el.querySelector('button').onclick = () => removeTrack(tr.id);
+    box.appendChild(el);
+  });
+}
+
+function refresh(fit) {
+  renderList();
+  const s = $('slider');
+  if (!tracks.length) {
+    pause(); s.disabled = true; $('clock').textContent = '–'; meetings = []; renderMeetings(); return;
+  }
+  const oldMin = tMin, oldMax = tMax;
+  tMin = Math.floor(Math.min(...tracks.map(x => x.t0)));
+  tMax = Math.ceil(Math.max(...tracks.map(x => x.t1)));
+  s.min = tMin; s.max = tMax; s.disabled = false;
+  if (fit) {
+    map.fitBounds(L.featureGroup(tracks.map(x => x.line)).getBounds().pad(.1));
+    if (oldMin === 0 || t < tMin || t > tMax) t = tMin;
+  }
+  t = Math.max(tMin, Math.min(tMax, t));
+  findMeetings(); renderMeetings(); setTime(t);
+}
+
+function setTime(v) {
+  t = Math.max(tMin, Math.min(tMax, v));
+  $('slider').value = t;
+  $('clock').textContent = fmtFull(t);
+  for (const tr of tracks) {
+    const p = posAt(tr, t);
+    const row = $('tr' + tr.id);
+    if (p) {
+      tr.marker.setLatLng(p);
+      if (!tr.shown) { tr.marker.addTo(map); tr.shown = true; }
+    } else if (tr.shown) { map.removeLayer(tr.marker); tr.shown = false; }
+    if (row) row.classList.toggle('off', !p);
+  }
+}
+
+function frame(ts) {
+  if (!playing) return;
+  setTime(t + (ts - lastTs) / 1000 * +$('speed').value);
+  lastTs = ts;
+  if (t >= tMax) return pause();
+  requestAnimationFrame(frame);
+}
+function play() {
+  if (!tracks.length) return;
+  if (t >= tMax) setTime(tMin);
+  playing = true; $('play').textContent = '⏸'; lastTs = performance.now(); requestAnimationFrame(frame);
+}
+function pause() { playing = false; $('play').textContent = '▶'; }
+
+$('play').onclick = () => playing ? pause() : play();
+$('slider').oninput = e => setTime(+e.target.value);
+function applyLook() {
+  const g = +$('gray').value, o = +$('op').value;
+  $('vGray').textContent = g; $('vOp').textContent = o; $('vW').textContent = lineW;
+  const pane = map.getPane('tilePane');
+  pane.style.filter = 'grayscale(' + g + '%)';
+  pane.style.opacity = o / 100;
+}
+$('gray').oninput = $('op').oninput = applyLook;
+$('lw').oninput = e => {
+  lineW = +e.target.value;
+  tracks.forEach(tr => { tr.line.setStyle({ weight: lineW }); tr.casing.setStyle({ weight: lineW + 3 }); });
+  applyLook();
+};
+$('thr').onchange = () => { findMeetings(); renderMeetings(); };
+
+const drop = $('drop');
+drop.onclick = () => $('file').click();
+$('file').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => { e.preventDefault(); if (e.target !== drop) addFiles(e.dataTransfer.files); });
+</script>
+</body>
+</html>
